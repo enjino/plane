@@ -9,7 +9,7 @@ import { useSearchParams } from "next/navigation";
 // icons
 import { Eye, EyeOff } from "lucide-react";
 // plane internal packages
-import { API_BASE_URL, E_PASSWORD_STRENGTH } from "@plane/constants";
+import { API_BASE_URL, E_PASSWORD_STRENGTH, EAdminAuthErrorCodes, EAuthErrorCodes } from "@plane/constants";
 import { Button } from "@plane/propel/button";
 import { AuthService } from "@plane/services";
 import { Checkbox, Input, PasswordStrengthIndicator, Spinner } from "@plane/ui";
@@ -30,6 +30,7 @@ enum EErrorCodes {
   INVALID_EMAIL = "INVALID_EMAIL",
   INVALID_PASSWORD = "INVALID_PASSWORD",
   USER_ALREADY_EXISTS = "USER_ALREADY_EXISTS",
+  UNKNOWN = "UNKNOWN",
 }
 
 type TError = {
@@ -62,9 +63,9 @@ export function InstanceSetupForm() {
   const searchParams = useSearchParams();
   const firstNameParam = searchParams?.get("first_name") || undefined;
   const lastNameParam = searchParams?.get("last_name") || undefined;
-  const companyParam = searchParams?.get("company") || undefined;
+  const companyParam = searchParams?.get("company_name") || undefined;
   const emailParam = searchParams?.get("email") || undefined;
-  const isTelemetryEnabledParam = (searchParams?.get("is_telemetry_enabled") === "True" ? true : false) || true;
+  const isTelemetryEnabledParam = searchParams?.get("is_telemetry_enabled") !== "False";
   const errorCode = searchParams?.get("error_code") || undefined;
   const errorMessage = searchParams?.get("error_message") || undefined;
   // state
@@ -98,37 +99,55 @@ export function InstanceSetupForm() {
   }, [firstNameParam, lastNameParam, companyParam, emailParam, isTelemetryEnabledParam]);
 
   // derived values
+  // The API redirects back with a numeric `error_code` (see EAuthErrorCodes / EAdminAuthErrorCodes).
   const errorData: TError = useMemo(() => {
-    if (errorCode && errorMessage) {
-      switch (errorCode) {
-        case EErrorCodes.INSTANCE_NOT_CONFIGURED:
-          return { type: EErrorCodes.INSTANCE_NOT_CONFIGURED, message: errorMessage };
-        case EErrorCodes.ADMIN_ALREADY_EXIST:
-          return { type: EErrorCodes.ADMIN_ALREADY_EXIST, message: errorMessage };
-        case EErrorCodes.REQUIRED_EMAIL_PASSWORD_FIRST_NAME:
-          return { type: EErrorCodes.REQUIRED_EMAIL_PASSWORD_FIRST_NAME, message: errorMessage };
-        case EErrorCodes.INVALID_EMAIL:
-          return { type: EErrorCodes.INVALID_EMAIL, message: errorMessage };
-        case EErrorCodes.INVALID_PASSWORD:
-          return { type: EErrorCodes.INVALID_PASSWORD, message: errorMessage };
-        case EErrorCodes.USER_ALREADY_EXISTS:
-          return { type: EErrorCodes.USER_ALREADY_EXISTS, message: errorMessage };
-        default:
-          return { type: undefined, message: undefined };
-      }
-    } else return { type: undefined, message: undefined };
+    if (!errorCode) return { type: undefined, message: undefined };
+    switch (errorCode) {
+      case EAuthErrorCodes.INSTANCE_NOT_CONFIGURED:
+        return {
+          type: EErrorCodes.INSTANCE_NOT_CONFIGURED,
+          message: "Instance is not configured. Please check the API server.",
+        };
+      case EAdminAuthErrorCodes.ADMIN_ALREADY_EXIST:
+        return {
+          type: EErrorCodes.ADMIN_ALREADY_EXIST,
+          message: "An admin already exists for this instance. Please sign in instead.",
+        };
+      case EAdminAuthErrorCodes.REQUIRED_ADMIN_EMAIL_PASSWORD_FIRST_NAME:
+        return {
+          type: EErrorCodes.REQUIRED_EMAIL_PASSWORD_FIRST_NAME,
+          message: "First name, email and password are required.",
+        };
+      case EAdminAuthErrorCodes.INVALID_ADMIN_EMAIL:
+        return { type: EErrorCodes.INVALID_EMAIL, message: "Please enter a valid email address." };
+      case EAuthErrorCodes.PASSWORD_TOO_WEAK:
+        return {
+          type: EErrorCodes.INVALID_PASSWORD,
+          message:
+            "This password is too easy to guess. Try a longer one, e.g. a few unrelated words joined with symbols.",
+        };
+      case EAdminAuthErrorCodes.INVALID_ADMIN_PASSWORD:
+        return { type: EErrorCodes.INVALID_PASSWORD, message: "Invalid password. Please try another one." };
+      case EAdminAuthErrorCodes.ADMIN_USER_ALREADY_EXIST:
+        return { type: EErrorCodes.USER_ALREADY_EXISTS, message: "A user with this email already exists." };
+      default:
+        return {
+          type: EErrorCodes.UNKNOWN,
+          message: `Setup failed${errorMessage ? ` (${errorMessage})` : ""}. Please try again.`,
+        };
+    }
   }, [errorCode, errorMessage]);
 
   const isButtonDisabled = useMemo(
     () =>
-      !isSubmitting &&
-      formData.first_name &&
-      formData.email &&
-      formData.password &&
-      getPasswordStrength(formData.password) === E_PASSWORD_STRENGTH.STRENGTH_VALID &&
-      formData.password === formData.confirm_password
-        ? false
-        : true,
+      !(
+        !isSubmitting &&
+        formData.first_name &&
+        formData.email &&
+        formData.password &&
+        getPasswordStrength(formData.password) === E_PASSWORD_STRENGTH.STRENGTH_VALID &&
+        formData.password === formData.confirm_password
+      ),
     [formData.confirm_password, formData.email, formData.first_name, formData.password, isSubmitting]
   );
 
@@ -180,6 +199,7 @@ export function InstanceSetupForm() {
                     }
                   }}
                   autoComplete="off"
+                  // oxlint-disable-next-line jsx_a11y/no-autofocus
                   autoFocus
                   maxLength={50}
                 />
@@ -221,7 +241,7 @@ export function InstanceSetupForm() {
                 placeholder="name@company.com"
                 value={formData.email}
                 onChange={(e) => handleFormChange("email", e.target.value)}
-                hasError={errorData.type && errorData.type === EErrorCodes.INVALID_EMAIL ? true : false}
+                hasError={errorData.type === EErrorCodes.INVALID_EMAIL}
                 autoComplete="off"
               />
               {errorData.type && errorData.type === EErrorCodes.INVALID_EMAIL && errorData.message && (
@@ -265,7 +285,7 @@ export function InstanceSetupForm() {
                   placeholder="New password"
                   value={formData.password}
                   onChange={(e) => handleFormChange("password", e.target.value)}
-                  hasError={errorData.type && errorData.type === EErrorCodes.INVALID_PASSWORD ? true : false}
+                  hasError={errorData.type === EErrorCodes.INVALID_PASSWORD}
                   onFocus={() => setIsPasswordInputFocused(true)}
                   onBlur={() => setIsPasswordInputFocused(false)}
                   autoComplete="new-password"
